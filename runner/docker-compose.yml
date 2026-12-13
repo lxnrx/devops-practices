@@ -1,0 +1,26 @@
+# Self-hosted раннер GitHub Actions в контейнере (Linux) на Docker Desktop.
+# Раннер управляет Docker хоста через docker.sock, поэтому workflow могут делать docker compose up.
+services:
+  runner:
+    image: myoung34/github-runner:ubuntu-jammy
+    container_name: gh-runner
+    restart: unless-stopped
+    environment:
+      REPO_URL: https://github.com/lxnrx/devops-practices
+      RUNNER_TOKEN: ${RUNNER_TOKEN}        # токен регистрации, вводится скриптом, в git не попадает
+      RUNNER_NAME: baranov-runner
+      LABELS: linux,x64,docker
+      RUNNER_SCOPE: repo
+      # рабочая папка совпадает внутри и снаружи, чтобы bind-mount'ы в compose работали
+      RUNNER_WORKDIR: /tmp/gh-runner-work
+      CONFIGURED_ACTIONS_RUNNER_FILES_DIR: /runner/data
+      DISABLE_AUTO_UPDATE: "true"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /tmp/gh-runner-work:/tmp/gh-runner-work
+      - runner_data:/runner/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  runner_data:

@@ -1,0 +1,56 @@
+# Стек ПЗ2: приложение на Go + PostgreSQL
+services:
+  app:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    # конкретный тег вместо latest, чтобы было понятно, какая версия запущена
+    image: app-backend:1.0.0
+    container_name: app
+    ports:
+      - "8080:8080"          # наружу пробрасываем только порт приложения
+    environment:
+      HTTP_PORT: "8080"
+      STATIC_DIR: /app/static
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_NAME: ${DB_NAME}
+    volumes:
+      - ./frontend:/app/static:ro   # фронт монтируем только на чтение
+    depends_on:
+      db:
+        condition: service_healthy  # ждём, пока база реально начнёт принимать подключения
+    restart: unless-stopped
+    networks:
+      - app_net
+
+  db:
+    image: postgres:16-alpine
+    container_name: app-db
+    environment:
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME}
+    # порт 5432 наружу не открываем: база видна только внутри сети app_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    volumes:
+      - db_data:/var/lib/postgresql/data
+      - ./init:/docker-entrypoint-initdb.d:ro   # SQL при первом запуске
+    restart: unless-stopped
+    networks:
+      - app_net
+
+volumes:
+  db_data:
+
+networks:
+  app_net:
+    name: app_net      # фиксированное имя, к этой сети потом подключится мониторинг (ПЗ6)
+    driver: bridge
