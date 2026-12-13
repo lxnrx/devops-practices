@@ -9,7 +9,9 @@ on:
 
 env:
   COMPOSE_PROJECT_NAME: pz2
-  APP_URL: http://host.docker.internal:8080   # приложение слушает 8080 на хосте Docker
+  # тесты ходят в приложение из отдельного контейнера curl внутри сети стека app_net
+  CURL: docker run --rm --network app_net curlimages/curl:8.10.1 -s
+  APP_URL: http://app:8080
 
 jobs:
   deploy-and-test:
@@ -34,10 +36,12 @@ jobs:
 
       - name: Deploy with Docker Compose
         run: |
+          # чистый запуск: старые контейнеры и том БД удаляем, чтобы база создалась с паролем из секретов
+          docker compose down -v --remove-orphans
           docker compose up -d --build
           echo "ждём, пока приложение ответит..."
           for i in $(seq 1 30); do
-            curl -sf "$APP_URL/api/items" > /dev/null && break
+            $CURL -f "$APP_URL/api/items" > /dev/null && break
             sleep 2
           done
           docker compose ps
@@ -50,8 +54,8 @@ jobs:
 
       - name: Test app and DB connection
         run: |
-          curl -sf "$APP_URL/" | grep -q "<html" && echo "OK: фронтенд отдаётся"
-          curl -sf "$APP_URL/api/items" | tee api.json
+          $CURL -f "$APP_URL/" | grep -q "<html" && echo "OK: фронтенд отдаётся"
+          $CURL -f "$APP_URL/api/items" | tee api.json
           echo
           grep -q '"name"' api.json && echo "OK: API читает данные из PostgreSQL"
 

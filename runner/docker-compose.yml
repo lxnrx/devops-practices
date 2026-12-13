@@ -13,14 +13,10 @@ services:
       RUNNER_SCOPE: repo
       # рабочая папка совпадает внутри и снаружи, чтобы bind-mount'ы в compose работали
       RUNNER_WORKDIR: /tmp/gh-runner-work
-      CONFIGURED_ACTIONS_RUNNER_FILES_DIR: /runner/data
       DISABLE_AUTO_UPDATE: "true"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /tmp/gh-runner-work:/tmp/gh-runner-work
-      - runner_data:/runner/data
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
-volumes:
-  runner_data:
