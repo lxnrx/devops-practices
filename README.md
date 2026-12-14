@@ -12,6 +12,9 @@
 | `pz4/docker-compose.prod.yml` | ПЗ4: новый стек Mattermost 12.0.1 + PostgreSQL 15 |
 | `pz4/migration-assist/` | ПЗ4: образ с официальной утилитой migration-assist |
 | `.github/workflows/migration.yml` | ПЗ4: идемпотентная миграция MySQL → PostgreSQL (ветка `migration`) |
+| `pz5/syspulse/` | ПЗ5: CLI-утилита syspulse на Go |
+| `pz5/nexus/setup-nexus.sh` | ПЗ5: настройка Nexus (APT-репозиторий, пользователь deployer) через REST API |
+| `.github/workflows/publish-deb.yml` | ПЗ5: сборка .deb, публикация в Nexus, проверка через apt (ветка `release`) |
 
 Запуск ПЗ2 локально:
 ```
