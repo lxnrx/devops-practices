@@ -39,9 +39,12 @@ jobs:
         run: |
           GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/syspulse .
           ls -lh dist/syspulse
-          ./dist/syspulse --version
+          # папка раннера смонтирована с хоста с noexec, поэтому проверяем копию во временной папке контейнера
+          CHECK=$(mktemp -p /var/tmp syspulse.XXXX); cp dist/syspulse "$CHECK"; chmod +x "$CHECK"
+          "$CHECK" --version
           echo "статический бинарник (нет динамических зависимостей):"
-          ldd dist/syspulse || true
+          ldd "$CHECK" || true
+          rm -f "$CHECK"
 
       # ── 2. Package ────────────────────────────────────────────
       - name: Package as .deb
