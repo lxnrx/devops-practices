@@ -126,7 +126,8 @@ jobs:
           echo "---- run app ----"
           syspulse --version
           [ "$(syspulse --version)" = "syspulse ${EXPECTED}" ]
-          syspulse | head -n 7
+          syspulse > /tmp/syspulse.out      # полный вывод в файл, на экран первые строки
+          head -n 7 /tmp/syspulse.out
           SCRIPT
           echo "Verification passed: syspulse installed from Nexus via apt and runs correctly"
 
