@@ -1,0 +1,193 @@
+name: Idempotent Mattermost Migration & Upgrade (PZ4)
+
+on:
+  push:
+    branches: [ "migration" ]
+  workflow_dispatch:
+
+env:
+  COMPOSE_FILE: docker-compose.prod.yml
+  # флаг лежит в папке раннера, которая смонтирована с хоста, поэтому переживает перезапуск раннера
+  FLAG_FILE: /tmp/gh-runner-work/.mattermost_migration_completed
+  BACKUP_DIR: /tmp/gh-runner-work/backups
+  MM_NET: mattermost_network
+  LEGACY_IMAGE: mattermost/mattermost-team-edition:9.5.14
+  CURL: docker run --rm --network mattermost_network curlimages/curl:8.10.1 -s
+
+jobs:
+  migrate-and-deploy:
+    runs-on: self-hosted
+    defaults:
+      run:
+        working-directory: pz4
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # .env для docker-compose.prod.yml собирается из секрета, в репозитории его нет
+      - name: Create .env from secrets
+        env:
+          PG_PASS: ${{ secrets.DB_POSTGRES_PASSWORD }}
+        run: |
+          echo "POSTGRES_PASSWORD=${PG_PASS}" > .env
+          echo ".env создан, значение скрыто: $(sed 's/=.*/=***/' .env)"
+
+      # 1. Проверка идемпотентности: выполнялась ли миграция ранее?
+      - name: Check Migration Status
+        id: check_status
+        run: |
+          if [ -f "$FLAG_FILE" ]; then
+            echo "Database already migrated to PostgreSQL. Skipping data transfer."
+            echo "already_migrated=true" >> $GITHUB_OUTPUT
+          else
+            echo "Migration required."
+            echo "already_migrated=false" >> $GITHUB_OUTPUT
+          fi
+
+      # 2. Резервная копия MySQL перед началом работ (пароль передаётся через переменную, а не в команде)
+      - name: Backup Legacy MySQL
+        if: steps.check_status.outputs.already_migrated == 'false'
+        env:
+          MYSQL_ROOT: ${{ secrets.DB_MYSQL_ROOT_PASSWORD }}
+        run: |
+          if ! docker ps --format '{{.Names}}' | grep -qx "mattermost-mysql"; then
+            echo "Error: Legacy MySQL container is not running!"
+            exit 1
+          fi
+          mkdir -p "$BACKUP_DIR"
+          BACKUP_NAME="$BACKUP_DIR/mattermost_mysql_backup_${{ github.run_id }}.sql.gz"
+          docker exec -e MYSQL_PWD="$MYSQL_ROOT" mattermost-mysql \
+            mysqldump -u root --single-transaction --no-tablespaces mattermost | gzip > "$BACKUP_NAME"
+          echo "Backup saved: $BACKUP_NAME ($(du -h "$BACKUP_NAME" | cut -f1))"
+
+      # 3. Останавливаем старый Mattermost, чтобы во время переноса никто не писал в базу
+      - name: Stop legacy Mattermost app
+        if: steps.check_status.outputs.already_migrated == 'false'
+        run: docker stop mattermost || true
+
+      # 4. Образ с официальной утилитой migration-assist (собирается один раз, потом берётся из кэша)
+      - name: Build migration-assist image
+        if: steps.check_status.outputs.already_migrated == 'false'
+        run: docker build -q -t mm-migration-assist:local ./migration-assist
+
+      # 5. Проверка и исправление данных MySQL перед переносом
+      - name: Check and fix MySQL data
+        if: steps.check_status.outputs.already_migrated == 'false'
+        env:
+          MYSQL_ROOT: ${{ secrets.DB_MYSQL_ROOT_PASSWORD }}
+        run: |
+          docker run --rm --network $MM_NET mm-migration-assist:local mysql \
+            "root:${MYSQL_ROOT}@tcp(mattermost-mysql:3306)/mattermost" \
+            --fix-artifacts --fix-unicode --fix-varchar
+
+      # 6. Поднимаем PostgreSQL и очищаем схему.
+      #    Это аналог "include drop": если прошлый запуск упал на середине,
+      #    всё недоперенесённое удаляется и перенос идёт заново, без дублей таблиц.
+      - name: Start Target PostgreSQL (clean schema)
+        if: steps.check_status.outputs.already_migrated == 'false'
+        run: |
+          docker compose -f $COMPOSE_FILE up -d --wait db-postgres
+          docker exec mattermost-postgres psql -q -U mmuser -d mattermost -v ON_ERROR_STOP=1 \
+            -c "DROP SCHEMA IF EXISTS mattermost CASCADE" \
+            -c "DROP SCHEMA IF EXISTS public CASCADE" \
+            -c "CREATE SCHEMA public AUTHORIZATION mmuser" \
+            -c "ALTER DATABASE mattermost RESET search_path" \
+            -c "ALTER ROLE mmuser RESET search_path"
+          echo "PostgreSQL is ready, schema is clean"
+
+      # 7. Структура таблиц PostgreSQL для той же версии (9.5), что и старая база
+      - name: Create PostgreSQL schema (Mattermost 9.5 migrations)
+        if: steps.check_status.outputs.already_migrated == 'false'
+        env:
+          PG_PASS: ${{ secrets.DB_POSTGRES_PASSWORD }}
+        run: |
+          docker run --rm --network $MM_NET \
+            -e MM_SQLSETTINGS_DRIVERNAME=postgres \
+            -e "MM_SQLSETTINGS_DATASOURCE=postgres://mmuser:${PG_PASS}@mattermost-postgres:5432/mattermost?sslmode=disable" \
+            $LEGACY_IMAGE mattermost db migrate 2>&1 | tail -n 1
+          docker run --rm --network $MM_NET mm-migration-assist:local postgres \
+            "postgres://mmuser:${PG_PASS}@mattermost-postgres:5432/mattermost?sslmode=disable"
+
+      # 8. Гетерогенная миграция данных MySQL -> PostgreSQL официальным образом pgloader
+      - name: Run pgloader
+        if: steps.check_status.outputs.already_migrated == 'false'
+        env:
+          MYSQL_ROOT: ${{ secrets.DB_MYSQL_ROOT_PASSWORD }}
+          PG_PASS: ${{ secrets.DB_POSTGRES_PASSWORD }}
+        run: |
+          LOAD_FILE="$RUNNER_TEMP/migration.load"
+          docker run --rm --network $MM_NET mm-migration-assist:local pgloader \
+            --mysql="root:${MYSQL_ROOT}@tcp(mattermost-mysql:3306)/mattermost" \
+            --postgres="postgres://mmuser:${PG_PASS}@mattermost-postgres:5432/mattermost?sslmode=disable" \
+            --remove-null-chars > "$LOAD_FILE"
+          # файл с паролями передаём в контейнер через stdin, на диск хоста он не попадает
+          docker run --rm -i --network $MM_NET mattermost/mattermost-pgloader:latest \
+            sh -c 'cat > /tmp/migration.load && pgloader /tmp/migration.load' < "$LOAD_FILE" | tail -n 4
+          rm -f "$LOAD_FILE"
+          # pgloader оставляет неправильный search_path, сбрасываем
+          docker exec mattermost-postgres psql -q -U mmuser -d mattermost \
+            -c "ALTER DATABASE mattermost RESET search_path" \
+            -c "ALTER ROLE mmuser RESET search_path"
+
+      # 9. Восстановление полнотекстовых индексов
+      - name: Post-migrate (create indexes)
+        if: steps.check_status.outputs.already_migrated == 'false'
+        env:
+          PG_PASS: ${{ secrets.DB_POSTGRES_PASSWORD }}
+        run: |
+          docker run --rm --network $MM_NET mm-migration-assist:local postgres post-migrate \
+            "postgres://mmuser:${PG_PASS}@mattermost-postgres:5432/mattermost?sslmode=disable"
+
+      # 10. Сравниваем количество записей до и после переноса
+      - name: Compare row counts MySQL vs PostgreSQL
+        if: steps.check_status.outputs.already_migrated == 'false'
+        env:
+          MYSQL_ROOT: ${{ secrets.DB_MYSQL_ROOT_PASSWORD }}
+        run: |
+          for t in Users Teams Channels Posts; do
+            M=$(docker exec -e MYSQL_PWD="$MYSQL_ROOT" mattermost-mysql mysql -N -u root mattermost -e "SELECT COUNT(*) FROM $t")
+            P=$(docker exec mattermost-postgres psql -tA -U mmuser -d mattermost -c "SELECT COUNT(*) FROM $(echo $t | tr A-Z a-z)")
+            echo "$t: MySQL=$M PostgreSQL=$P"
+            [ "$M" = "$P" ] || { echo "Row count mismatch in $t"; exit 1; }
+          done
+
+      # 11. Флаг-файл успешной миграции
+      - name: Mark Migration as Completed
+        if: steps.check_status.outputs.already_migrated == 'false'
+        run: |
+          date -u +"%Y-%m-%dT%H:%M:%SZ run ${{ github.run_id }}" > "$FLAG_FILE"
+          echo "Flag file created: $FLAG_FILE"
+
+      # 12. Развертывание обновленного стека. --remove-orphans удаляет старый контейнер MySQL
+      - name: Deploy Upgraded Stack
+        run: |
+          docker compose -f $COMPOSE_FILE up -d --remove-orphans
+          echo "Waiting for Mattermost 12 to start..."
+          for i in $(seq 1 60); do
+            if $CURL -f http://mattermost:8065/api/v4/system/ping > /dev/null; then echo "Mattermost is up"; break; fi
+            sleep 5
+          done
+
+      # 13. Проверка работоспособности и сохранности данных
+      - name: Run Health Checks & Verify Data
+        run: |
+          if $CURL -f http://mattermost:8065/api/v4/system/ping; then
+            echo ""
+            echo "Mattermost upgraded successfully and running on Postgres!"
+          else
+            echo "Application health check failed. Fetching logs..."
+            docker compose -f $COMPOSE_FILE logs --tail 50
+            exit 1
+          fi
+          CODE=$($CURL -o /dev/null -w "%{http_code}" http://mattermost:8065/login)
+          echo "Web UI /login HTTP code: $CODE"; [ "$CODE" = "200" ] || exit 1
+          VER=$($CURL "http://mattermost:8065/api/v4/config/client?format=old" | grep -o '"Version":"[^"]*"')
+          echo "Server $VER"; echo "$VER" | grep -q '"12.0.1"' || exit 1
+          if docker ps --format '{{.Names}}' | grep -qx mattermost-mysql; then
+            echo "Legacy MySQL container is still running!"; exit 1
+          fi
+          echo "Containers:"; docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}' | grep -E 'NAMES|mattermost'
+          echo "Messages in PostgreSQL:"
+          docker exec mattermost-postgres psql -U mmuser -d mattermost -c \
+            "SELECT to_timestamp(createat/1000)::timestamp(0) AS created, message FROM posts WHERE type = '' ORDER BY createat"
