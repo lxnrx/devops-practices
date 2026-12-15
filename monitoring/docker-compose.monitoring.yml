@@ -15,8 +15,9 @@ services:
     ports:
       - "9090:9090"                     # UI Prometheus
     volumes:
-      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      - ./prometheus/alerts:/etc/prometheus/alerts:ro
+      # монтируем папку целиком: после git checkout файлы внутри обновятся,
+      # и хватит reload (POST /-/reload) без пересоздания контейнера
+      - ./prometheus:/etc/prometheus:ro
       - prometheus_data:/prometheus     # история метрик переживает редеплой
     networks:
       - monitoring_net
@@ -64,6 +65,14 @@ services:
   cadvisor:
     image: gcr.io/cadvisor/cadvisor:v0.49.1
     container_name: cadvisor
+    # У меня Docker Desktop с containerd image store: docker-фабрика cAdvisor
+    # с ним не работает (ошибка "failed to identify the read-write layer ID").
+    # Поэтому docker-фабрику отключаем, а контейнеры читаем через containerd
+    # (пространство имён moby - там живут контейнеры Docker).
+    command:
+      - --docker=unix:///nonexistent.sock
+      - --containerd=/var/run/containerd/containerd.sock
+      - --containerd-namespace=moby
     ports:
       - "9100:8080"                     # UI cAdvisor (9100, чтобы не мешать app:8080 и nexus:8081)
     volumes:

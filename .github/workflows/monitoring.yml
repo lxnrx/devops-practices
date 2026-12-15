@@ -60,6 +60,12 @@ jobs:
           docker compose -f docker-compose.monitoring.yml up -d --remove-orphans
           docker compose -f docker-compose.monitoring.yml ps
 
+      # конфиг Prometheus перечитываем без рестарта (флаг --web.enable-lifecycle)
+      - name: Reload Prometheus config
+        run: |
+          sleep 5
+          $CURL -X POST http://prometheus:9090/-/reload && echo "✅ Prometheus config reloaded"
+
       # ---- 3. Проверка: все цели UP, Grafana работает ----
       - name: Verify all Prometheus targets are UP
         run: |

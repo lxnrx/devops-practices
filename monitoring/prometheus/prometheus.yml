@@ -25,6 +25,30 @@ scrape_configs:
   - job_name: cadvisor
     static_configs:
       - targets: ["cadvisor:8080"]
+    # через containerd cAdvisor отдаёт в метке name только id контейнера,
+    # поэтому имя берём из образа (prom/prometheus:v2.53.0 -> prometheus),
+    # а для контейнеров ПЗ2 и ПЗ4 задаём привычные имена
+    metric_relabel_configs:
+      - source_labels: [image]
+        regex: '(?:.*/)?([^/:]+)(?::.*)?'
+        target_label: name
+        replacement: '$1'
+      - source_labels: [image]
+        regex: '.*app-backend.*'
+        target_label: name
+        replacement: app
+      - source_labels: [image]
+        regex: '.*postgres:16.*'
+        target_label: name
+        replacement: app-db
+      - source_labels: [image]
+        regex: '.*mattermost-team-edition.*'
+        target_label: name
+        replacement: mattermost
+      - source_labels: [image]
+        regex: '.*postgres:15.*'
+        target_label: name
+        replacement: mattermost-postgres
 
   # 3. БД приложения из ПЗ2 - postgres_exporter
   - job_name: postgres
