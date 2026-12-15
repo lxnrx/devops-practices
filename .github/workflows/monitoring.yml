@@ -47,7 +47,8 @@ jobs:
         run: |
           set -euo pipefail
           docker run --rm --user 0 -v monitoring_secrets:/s --entrypoint cat \
-            curlimages/curl:8.10.1 /s/.env > monitoring/.env
+            curlimages/curl:8.10.1 /s/.env \
+            | sed '1s/^\xEF\xBB\xBF//; s/\r$//' > monitoring/.env   # убираем BOM и CR от Windows
           echo "✅ .env получен ($(wc -l < monitoring/.env) строк)"
 
       - name: Validate Compose file
