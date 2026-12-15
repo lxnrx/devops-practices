@@ -6,3 +6,11 @@
 run_*.ps1
 SECRETS_*.txt
 pz5/nexus/nexus-local.env
+
+# служебные файлы ПЗ6 на моём ноутбуке
+pz6_*.log
+pz6_*.txt
+wf_monitoring.yml
+\!RUN.bat
+_task.ps1
+_task.log
