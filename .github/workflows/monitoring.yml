@@ -63,7 +63,8 @@ jobs:
       # ---- 3. Проверка: все цели UP, Grafana работает ----
       - name: Verify all Prometheus targets are UP
         run: |
-          set -uo pipefail
+          # без -e: пустой ответ (grep ничего не нашёл) не должен ронять шаг
+          set +e
           for i in $(seq 1 12); do
             JSON=$($CURL http://prometheus:9090/api/v1/targets || true)
             TOTAL=$(echo "$JSON" | grep -o '"health":"[a-z]*"' | wc -l)
@@ -84,6 +85,6 @@ jobs:
           done
           COUNT=$(docker run --rm --network monitoring_net curlimages/curl:8.10.1 -sf \
             -u "admin:${GRAFANA_PASSWORD}" "http://grafana:3000/api/search?type=dash-db" \
-            | grep -o '"type":"dash-db"' | wc -l)
+            | { grep -o '"type":"dash-db"' || true; } | wc -l)
           echo "✅ Grafana is healthy, ${COUNT} dashboards available"
           [ "$COUNT" -ge 3 ] || { echo "❌ Expected at least 3 dashboards"; exit 1; }
