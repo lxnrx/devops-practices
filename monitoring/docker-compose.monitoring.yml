@@ -1,0 +1,106 @@
+# ПЗ6: стенд наблюдаемости (Prometheus + Grafana + cAdvisor + node_exporter + postgres_exporter)
+# Это отдельный compose-проект: чужие сервисы здесь не описаны,
+# мониторинг только подключается к их сетям (external: true).
+name: monitoring
+
+services:
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    container_name: prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --web.enable-lifecycle          # reload конфига без рестарта: POST /-/reload
+    ports:
+      - "9090:9090"                     # UI Prometheus
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/alerts:/etc/prometheus/alerts:ro
+      - prometheus_data:/prometheus     # история метрик переживает редеплой
+    networks:
+      - monitoring_net
+      - app_net                         # внешняя сеть ПЗ2 (app + app-db)
+      - mattermost_network              # внешняя сеть ПЗ4 (Mattermost)
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana-oss:11.1.0
+    container_name: grafana
+    ports:
+      - "3000:3000"                     # UI Grafana
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD:?нет GRAFANA_PASSWORD в .env}
+      - GF_USERS_ALLOW_SIGN_UP=false
+      # URL вебхука Mattermost берётся из .env и подставляется в contact point,
+      # в git он не попадает
+      - MM_WEBHOOK_URL=${MM_WEBHOOK_URL:?нет MM_WEBHOOK_URL в .env}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # чтобы достучаться до Mattermost на :8065
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro   # data source, дашборды, алерты
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro       # JSON дашбордов из git
+    depends_on:
+      - prometheus
+    networks:
+      - monitoring_net
+    restart: unless-stopped
+
+  node-exporter:
+    image: prom/node-exporter:v1.8.1
+    container_name: node-exporter
+    command:
+      - --path.rootfs=/host
+    pid: host                           # видеть процессы хоста
+    volumes:
+      - /:/host:ro
+    # порты не публикуем: метрики читает только Prometheus внутри сети
+    networks:
+      - monitoring_net
+    restart: unless-stopped
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    container_name: cadvisor
+    ports:
+      - "9100:8080"                     # UI cAdvisor (9100, чтобы не мешать app:8080 и nexus:8081)
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro   # видеть все контейнеры хоста
+      - /dev/disk:/dev/disk:ro
+    devices:
+      - /dev/kmsg
+    privileged: true
+    networks:
+      - monitoring_net
+    restart: unless-stopped
+
+  postgres-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.16.0
+    container_name: postgres-exporter
+    environment:
+      # отдельная read-only роль exporter (Шаг 4), а не пользователь приложения
+      DATA_SOURCE_NAME: postgresql://exporter:${PG_EXPORTER_PASSWORD:?нет PG_EXPORTER_PASSWORD в .env}@app-db:5432/${APP_DB_NAME:-appdb}?sslmode=disable
+    # порт 9187 наружу не публикуем
+    networks:
+      - monitoring_net
+      - app_net                         # здесь живёт app-db из ПЗ2
+    restart: unless-stopped
+
+networks:
+  monitoring_net:
+    name: monitoring_net
+    driver: bridge
+  # сети чужих compose-проектов (имена из docker network ls)
+  app_net:
+    external: true
+  mattermost_network:
+    external: true
+
+volumes:
+  prometheus_data:
+  grafana_data:

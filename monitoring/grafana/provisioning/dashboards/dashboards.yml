@@ -1,0 +1,10 @@
+# дашборды лежат в git (monitoring/grafana/dashboards) и подгружаются при старте
+apiVersion: 1
+providers:
+  - name: pz6-dashboards
+    folder: PZ6
+    type: file
+    disableDeletion: true
+    allowUiUpdates: true
+    options:
+      path: /etc/grafana/dashboards

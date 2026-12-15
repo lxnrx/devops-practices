@@ -1,0 +1,14 @@
+# contact point: входящий вебхук Mattermost из ПЗ4.
+# Mattermost принимает формат Slack, поэтому тип - slack.
+# Сам URL (в нём токен) приходит из переменной окружения, в git его нет.
+apiVersion: 1
+contactPoints:
+  - orgId: 1
+    name: mattermost
+    receivers:
+      - uid: mattermost-webhook
+        type: slack
+        settings:
+          url: $MM_WEBHOOK_URL
+          username: Grafana
+        disableResolveMessage: false

@@ -1,0 +1,149 @@
+﻿**********************
+Начало записи сценария Windows PowerShell
+Время начала: 20261215013320
+Имя пользователя: ANDREY\AndreyB
+Запуск от имени пользователя: ANDREY\AndreyB
+Имя конфигурации: 
+Компьютер: ANDREY (Microsoft Windows NT 10.0.26300.0)
+Ведущее приложение: powershell -NoProfile -ExecutionPolicy Bypass -File D:\Desktop\Сдача практик\DevOps\devops-practices\run_pz6_setup.ps1
+ИД процесса: 23940
+PSVersion: 5.1.26100.10248
+PSEdition: Desktop
+PSCompatibleVersions: 1.0, 2.0, 3.0, 4.0, 5.0, 5.1.26100.10248
+BuildVersion: 10.0.26100.10248
+CLRVersion: 4.0.30319.42000
+WSManStackVersion: 3.0
+PSRemotingProtocolVersion: 2.3
+SerializationVersion: 1.1.0.1
+**********************
+
+===== 1. Что сейчас запущено =====
+NAMES                     IMAGE                                       STATUS
+nexus                     sonatype/nexus3:3.99.2-alpine               Up 12 hours
+mattermost                mattermost/mattermost-team-edition:12.0.1   Up 14 hours (healthy)
+mattermost-postgres       postgres:15-alpine                          Up 14 hours (healthy)
+gh-runner                 myoung34/github-runner:ubuntu-jammy         Up 14 hours
+app                       app-backend:1.0.0                           Up 14 hours
+app-db                    postgres:16-alpine                          Up 14 hours (healthy)
+yastats_backend-redis-1   redis:7-alpine                              Up 14 hours
+NETWORK ID     NAME                      DRIVER    SCOPE
+7b08114cfc5d   app_net                   bridge    local
+c8eae87f981f   bridge                    bridge    local
+0c661123b56c   host                      host      local
+2e78b58308d1   mattermost_network        bridge    local
+ff7604543cfc   nexus_net                 bridge    local
+71d449289005   none                      null      local
+aef90798b999   runner_default            bridge    local
+695179e97a49   yastats_backend_default   bridge    local
+
+===== 2. Поднимаю стек ПЗ2 (app + app-db) и проверяю ПЗ4 (Mattermost) =====
+[+] up 2/2
+ ✘ Container app-db Error response from daemon: error while creating mount source path '/run/desktop/mnt/host/d/... 1.1s
+ ✘ Container app    not started: condition "service_healthy" of service "db" not reached: interrupted by the fai... 0.5s
+Error response from daemon: error while creating mount source path '/run/desktop/mnt/host/d/Desktop/Сдача практик/DevOps
+/devops-practices/pz2/init': mkdir /run/desktop/mnt/host/d: file exists
+
+What's next:
+    Debug this Compose error with Gordon → docker ai "help me fix this compose error"
+
+
+===== 3. Образы (Docker Hub у меня медленный - через зеркала) =====
+docker : Error response from daemon: No such image: prom/prometheus:v2.53.0
+D:\Desktop\Сдача практик\DevOps\devops-practices\run_pz6_setup.ps1:24 знак:3
++   docker image inspect $img *> $null
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Error response ...metheus:v2.53.0:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+качаю mirror.gcr.io/prom/prometheus:v2.53.0
+
+
+docker : Error response from daemon: No such image: grafana/grafana-oss:11.1.0
+D:\Desktop\Сдача практик\DevOps\devops-practices\run_pz6_setup.ps1:24 знак:3
++   docker image inspect $img *> $null
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Error response ...fana-oss:11.1.0:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+качаю mirror.gcr.io/grafana/grafana-oss:11.1.0
+
+
+docker : Error response from daemon: No such image: prom/node-exporter:v1.8.1
+D:\Desktop\Сдача практик\DevOps\devops-practices\run_pz6_setup.ps1:24 знак:3
++   docker image inspect $img *> $null
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Error response ...exporter:v1.8.1:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+качаю mirror.gcr.io/prom/node-exporter:v1.8.1
+
+
+есть: curlimages/curl:8.10.1
+docker : Error response from daemon: No such image: gcr.io/cadvisor/cadvisor:v0.49.1
+D:\Desktop\Сдача практик\DevOps\devops-practices\run_pz6_setup.ps1:34 знак:3
++   docker image inspect $img *> $null
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Error response ...advisor:v0.49.1:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+качаю gcr.io/cadvisor/cadvisor:v0.49.1
+
+docker : Error response from daemon: No such image: quay.io/prometheuscommunity/postgres-exporter:v0.16.0
+D:\Desktop\Сдача практик\DevOps\devops-practices\run_pz6_setup.ps1:34 знак:3
++   docker image inspect $img *> $null
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Error response ...xporter:v0.16.0:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+качаю quay.io/prometheuscommunity/postgres-exporter:v0.16.0
+
+
+===== 4. Секреты (.env в monitoring, в git не попадает) =====
+БД приложения: appdb, пользователь: app
+
+===== 5. Read-only роль exporter в app-db =====
+
+
+
+===== 6. Mattermost: канал ops-alerts и входящий вебхук =====
+local mode: OCI runtime exec failed: exec failed: unable to start container process: exec: "grep": executable file not found in $PATH
+
+
+
+команды: team
+пользователь-владелец вебхука: lixer1
+
+
+docker : There are 0 webhooks on local instance
+D:\Desktop\Сдача практик\DevOps\devops-practices\run_pz6_setup.ps1:95 знак:10
++ $hooks = docker exec mattermost mmctl --local webhook list $team --js ...
++          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (There are 0 webhooks on local instance:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+вебхук создан, id: dwsi... (полный URL только в .env)
+
+===== 7. Пишу monitoring\.env и кладу его копию в docker-том monitoring_secrets (для CI) =====
+
+
+===== 8. Проверка конфигов (как в CI) =====
+
+
+compose config OK
+
+===== 9. Запуск стенда =====
+
+
+
+===== 10. Цели Prometheus =====
+PS>TerminatingError(Invoke-RestMethod): "Невозможно соединиться с удаленным сервером"
+Prometheus не ответил: Невозможно соединиться с удаленным сервером
+PS>TerminatingError(Invoke-RestMethod): "Невозможно соединиться с удаленным сервером"
+ошибка запроса: Невозможно соединиться с удаленным сервером
+
+===== 11. Grafana =====
+PS>TerminatingError(Invoke-RestMethod): "Невозможно соединиться с удаленным сервером"
+Grafana: ошибка Невозможно соединиться с удаленным сервером
+
+===== 12. Последние сообщения в канале ops-alerts =====
+
+
+ГОТОВО
+**********************
+Конец записи протокола Windows PowerShell
+Время окончания: 20261215013508
+**********************

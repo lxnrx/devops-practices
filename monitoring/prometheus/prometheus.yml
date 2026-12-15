@@ -1,0 +1,38 @@
+# Prometheus знает только цели сбора, а не приложения
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+# Правила в файлах (их проверяет promtool в CI).
+# Уведомления в этой практике отправляет Grafana (unified alerting).
+rule_files:
+  - /etc/prometheus/alerts/*.yml
+
+scrape_configs:
+  # 0. Prometheus сам себя
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # 1. Хост (железо) - node_exporter
+  - job_name: node
+    static_configs:
+      - targets: ["node-exporter:9100"]
+        labels:
+          instance: "devops-runner"
+
+  # 2. Все контейнеры хоста - cAdvisor
+  - job_name: cadvisor
+    static_configs:
+      - targets: ["cadvisor:8080"]
+
+  # 3. БД приложения из ПЗ2 - postgres_exporter
+  - job_name: postgres
+    static_configs:
+      - targets: ["postgres-exporter:9187"]
+        labels:
+          database: "appdb"
+          origin: "prz2-app"
+          # метки, которые ждёт дашборд 9628 (он рассчитан на Kubernetes)
+          kubernetes_namespace: "pz2"
+          release: "app-db"

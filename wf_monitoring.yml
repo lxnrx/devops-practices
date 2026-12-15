@@ -1,0 +1,89 @@
+# ПЗ6: валидация конфигов мониторинга и идемпотентный деплой стенда
+name: Deploy & Verify Monitoring Stack
+
+on:
+  push:
+    branches: ["monitoring"]
+  workflow_dispatch:
+
+env:
+  # раннер сам в контейнере, поэтому к Prometheus/Grafana ходим
+  # из отдельного контейнера curl внутри сети monitoring_net (как в ПЗ3)
+  CURL: docker run --rm --network monitoring_net curlimages/curl:8.10.1 -sf
+
+jobs:
+  validate-and-deploy:
+    runs-on: self-hosted          # self-hosted раннер из ПЗ3
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # ---- 1. Сначала валидация, потом деплой ----
+      - name: Validate Prometheus config (promtool)
+        run: |
+          set -euo pipefail
+          cd monitoring
+          docker run --rm \
+            -v "$PWD/prometheus/prometheus.yml":/etc/prometheus/prometheus.yml:ro \
+            -v "$PWD/prometheus/alerts":/etc/prometheus/alerts:ro \
+            --entrypoint promtool prom/prometheus:v2.53.0 \
+            check config /etc/prometheus/prometheus.yml
+          echo "✅ prometheus.yml + alert rules are valid"
+
+      - name: Validate Prometheus alert rules (promtool)
+        run: |
+          set -euo pipefail
+          cd monitoring
+          for f in prometheus/alerts/*.yml; do
+            docker run --rm -v "$PWD/prometheus/alerts":/rules:ro \
+              --entrypoint promtool prom/prometheus:v2.53.0 \
+              check rules /rules/$(basename "$f")
+          done
+          echo "✅ All alert rule files are valid"
+
+      # секреты (пароли и URL вебхука) лежат в docker-томе monitoring_secrets
+      # на самом раннере, в git их нет; в лог не выводим
+      - name: Get .env from runner secrets volume
+        run: |
+          set -euo pipefail
+          docker run --rm --user 0 -v monitoring_secrets:/s --entrypoint cat \
+            curlimages/curl:8.10.1 /s/.env > monitoring/.env
+          echo "✅ .env получен ($(wc -l < monitoring/.env) строк)"
+
+      - name: Validate Compose file
+        run: docker compose -f monitoring/docker-compose.monitoring.yml config -q
+
+      # ---- 2. Идемпотентный деплой ----
+      - name: Deploy monitoring stack
+        run: |
+          cd monitoring
+          docker compose -f docker-compose.monitoring.yml up -d --remove-orphans
+          docker compose -f docker-compose.monitoring.yml ps
+
+      # ---- 3. Проверка: все цели UP, Grafana работает ----
+      - name: Verify all Prometheus targets are UP
+        run: |
+          set -uo pipefail
+          for i in $(seq 1 12); do
+            JSON=$($CURL http://prometheus:9090/api/v1/targets || true)
+            TOTAL=$(echo "$JSON" | grep -o '"health":"[a-z]*"' | wc -l)
+            UP=$(echo "$JSON" | grep -o '"health":"up"' | wc -l)
+            echo "targets: $UP of $TOTAL up"
+            if [ "$TOTAL" -ge 4 ] && [ "$UP" = "$TOTAL" ]; then echo "✅ All targets UP"; exit 0; fi
+            sleep 10
+          done
+          echo "❌ Some targets are DOWN"; echo "$JSON"; exit 1
+
+      - name: Verify Grafana is serving dashboards
+        run: |
+          set -euo pipefail
+          set -a; . monitoring/.env; set +a
+          for i in $(seq 1 12); do
+            $CURL http://grafana:3000/api/health > /dev/null && break
+            sleep 5
+          done
+          COUNT=$(docker run --rm --network monitoring_net curlimages/curl:8.10.1 -sf \
+            -u "admin:${GRAFANA_PASSWORD}" "http://grafana:3000/api/search?type=dash-db" \
+            | grep -o '"type":"dash-db"' | wc -l)
+          echo "✅ Grafana is healthy, ${COUNT} dashboards available"
+          [ "$COUNT" -ge 3 ] || { echo "❌ Expected at least 3 dashboards"; exit 1; }
